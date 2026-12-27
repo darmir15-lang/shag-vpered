@@ -434,9 +434,11 @@ export function createScene(canvas, { logo, calm, onFrame }) {
     st.intro = Math.min(1, st.intro + dt / 3.4);
     const t = st.T, heroF = HOME;
     const idle = calm ? 0 : Math.sin(st.time * 0.5) * 0.12;
-    const hero = mix(-7.6, heroF, 1 - Math.pow(1 - st.intro, 3)) + idle * ss(0.9, 1, st.intro);
+    const hero = mix(-4.15, heroF, 1 - Math.pow(1 - st.intro, 3)) + idle * ss(0.9, 1, st.intro);
 
-    const front = t < 1.5 ? track(t, [[0.12, hero], [0.82, -7.4]]) : t < 3.12 ? -7.4 : -7.4 + 15.6 * clamp((t - 3.12) / 0.62);
+    const go = clamp((t - 3.12) / 0.62), laying = mix(-4.05, 7.3, go);   // где стоит тележка на этапе укладки
+    const front = t < 1.5 ? track(t, [[0.12, hero], [0.82, -7.4]]) : t < 3.12 ? -7.4 : mix(laying - 1.7, laying - 0.1, ss(0, 0.2, go)) + ss(3.72, 3.8, t);
+    const cartX = t < 1.5 ? Math.max(front + 0.1, -4.05) : laying;
     const roll = -8 + 16.4 * clamp((t - 4.05) / 0.72);
     const prim = t < 1.5 ? 3 * (1 - ss(0.84, 1, t)) : 3 * clamp((t - 2.12) / 0.62);
     const paint = -8 + 16 * ss(5.98, 6.24, t);
@@ -454,8 +456,8 @@ export function createScene(canvas, { logo, calm, onFrame }) {
     grid.visible = a + e > 0.004; gravel.position.y = -0.55 * e; ground.position.y = -0.86 - 0.55 * e;
 
     const inCart = t < 1.5 ? ss(0.86, 0.66, t) : ss(3.0, 3.14, t) * (1 - ss(3.74, 3.86, t));
-    cart.visible = inCart > 0.01; cart.position.set(front + 0.1, LIFT + (1 - inCart) * 5, 0); cart.scale.setScalar(0.4 + 0.6 * inCart);
-    stream.visible = ridge.visible = inCart > 0.97;
+    cart.visible = inCart > 0.01; cart.position.set(cartX, LIFT + (1 - inCart) * 5, 0); cart.scale.setScalar(0.4 + 0.6 * inCart);
+    stream.visible = ridge.visible = inCart > 0.97 && (t < 0.14 || t >= 3.12) && cartX < 7.25;
     SU.uTime.value = calm ? 0 : st.time;
     U.uCart.value.set(cart.position.x, cart.visible ? inCart : 0);
     mixM.color.copy(U.uA1.value);
