@@ -107,7 +107,7 @@ export function createScene(canvas, { logo, calm, onFrame }) {
       c.y+=(1.-rolled)*top*(aRnd.y*.17+.05*sin(aPos.x*2.7+aPos.z*1.9)+.04);
       c.y+=(1.-laid)*.16; c.x+=(1.-laid)*(.04+aRnd.z*.06);
       vec2 pd=c.xz-uPress.xy; float pg=exp(-dot(pd,pd)/.42)*uPress.z;
-      c.y-=pg*.24*top; c.xz+=pd*pg*.1;
+      c.y+=pg*top*(aRnd.y-.45)*.14; c.xz+=pd*pg*.14*aRnd.x;
       float rd=distance(c.xz,uRing.xy)-uRing.z*5.;
       c.y+=top*sin(rd*4.5)*exp(-rd*rd*1.4)*exp(-uRing.z*2.4)*.2;
       vec3 transformed=gl+c;
@@ -117,7 +117,7 @@ export function createScene(canvas, { logo, calm, onFrame }) {
       float wv=step(length(aPos.xz)+aRnd.z*.5,uWave);
       float tone=.62+.66*aRnd.w*aRnd.w+step(.975,aRnd.x)*.9-step(.95,aRnd.y)*.3;
       float ao=1.-uCart.y*.42*smoothstep(1.9,.5,abs(c.x-uCart.x-.1))*smoothstep(2.75,2.3,abs(c.z));
-      vC=mix(mix(uA0,uA1,wv),mix(uB0,uB1,wv),fig)*tone*ao*(.86+.3*clamp(gl.y/uSize,-.5,.5));`);
+      vC=mix(mix(uA0,uA1,wv),mix(uB0,uB1,wv),fig)*tone*ao*(1.-.42*clamp(pg,0.,1.))*(.86+.3*clamp(gl.y/uSize,-.5,.5));`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
       varying vec3 vC; varying vec2 vG; uniform float uPaint;
       float ln(float d){return 1.-smoothstep(.04,.052,abs(d));}`)
@@ -322,6 +322,44 @@ export function createScene(canvas, { logo, calm, onFrame }) {
   })();
   cart.add(stream);
 
+  // ---------- брызги из-под курсора: гранулы вылетают там, где он был в момент их рождения ----------
+  const LIFE = 0.55, SPN = 16, SLOT = LIFE / (SPN - 1);
+  const path = Array.from({ length: SPN }, () => new T3.Vector3());    // x, z, сила
+  const SP = { uTime: { value: 0 }, uSlot: { value: 0 }, uPath: { value: path }, uPaint: U.uPaint, uA: U.uA1, uB: U.uB1 };
+  const spray = (() => {
+    const n = small ? 260 : 560, a = [], r = [];
+    for (let i = 0; i < n; i++) { a.push(rnd() * 6.283, rnd(), 0.55 + rnd() * 2.1, 0.25 + rnd() * 2.1); r.push(rnd(), rnd(), rnd(), rnd()); }
+    const g = new T3.InstancedBufferGeometry();
+    g.setAttribute('position', chip.attributes.position); g.setAttribute('normal', chip.attributes.normal);
+    g.setAttribute('aA', new T3.InstancedBufferAttribute(new Float32Array(a), 4));
+    g.setAttribute('aRnd', new T3.InstancedBufferAttribute(new Float32Array(r), 4));
+    g.instanceCount = n;
+    const m = std('#ffffff', { roughness: 0.75, flatShading: true });
+    m.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, SP);
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+        attribute vec4 aA, aRnd; uniform float uTime, uSlot, uPaint; uniform vec3 uPath[16]; uniform vec3 uA, uB; varying vec3 vC;
+        mat3 rotM(vec3 a,float t){a=normalize(a);float s=sin(t),c=cos(t),o=1.-c;
+          return mat3(o*a.x*a.x+c,o*a.x*a.y+a.z*s,o*a.z*a.x-a.y*s, o*a.x*a.y-a.z*s,o*a.y*a.y+c,o*a.y*a.z+a.x*s, o*a.z*a.x+a.y*s,o*a.y*a.z-a.x*s,o*a.z*a.z+c);}`)
+        .replace('#include <begin_vertex>', `
+        float age=fract(uTime/${LIFE}+aA.y)*${LIFE}, t=age/${LIFE};
+        int k=int(clamp(uSlot-floor((uTime-age)/${SLOT.toFixed(5)}),0.,15.));
+        vec3 P=uPath[k];
+        float on=step(aRnd.w,P.z);
+        vec2 at=clamp(P.xy+vec2(cos(aA.x),sin(aA.x))*(aRnd.x*.14+aA.z*t),vec2(-5.96,-2.36),vec2(5.96,2.36));
+        float up=.31+aA.w*4.*t*(1.-t)*(.45+.55*P.z);
+        float jit=.62+.76*fract(sin(dot(position,vec3(12.9898,78.233,37.719))+aRnd.x*91.7)*43758.5453);
+        vec3 transformed=rotM(aRnd.xyz-.5+.001,aRnd.w*6.283+t*9.)*(position*jit*(.042+.048*aRnd.y*aRnd.y)*on*(1.-.25*t))+vec3(at.x,up,at.y);
+        float ew=length(vec2(abs(P.x)-5.5,P.y));
+        float fig=max(step(length(P.xy),1.32),step(ew,1.6)*step(abs(P.x),5.5))*step(P.x,uPaint);
+        vC=mix(uA,uB,fig)*(1.05+.9*aRnd.z);`);
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vC;')
+        .replace('#include <color_fragment>', 'diffuseColor.rgb=vC;');
+    };
+    const o = new T3.Mesh(g, m); o.frustumCulled = false; o.visible = false; return o;
+  })();
+  scene.add(spray);
+
   // ---------- горячий вал ----------
   const hot = new T3.Group(), hotSpin = new T3.Group();
   let hotMat, hotLight;
@@ -416,11 +454,13 @@ export function createScene(canvas, { logo, calm, onFrame }) {
 
   // ---------- курсор продавливает крошку ----------
   const mouse = new T3.Vector2(9, 9), ray = new T3.Raycaster(), plane = new T3.Plane(new T3.Vector3(0, 1, 0), -0.34), hit = new T3.Vector3();
-  const press = { x: 0, z: 0, k: 0, v: 0, on: 0 }, sway = new T3.Vector2();
+  const press = { x: 0, z: 0, k: 0, v: 0, on: 0, e: 0, slot: 0, quiet: 9 }, sway = new T3.Vector2();
   const listen = (e) => { mouse.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / innerHeight) * 2); press.on = 1; };
   addEventListener('pointermove', listen, { passive: true });
   addEventListener('pointerdown', listen, { passive: true });
   document.addEventListener('pointerleave', () => { press.on = 0; });
+  const lift = (e) => { if (e.pointerType !== 'mouse') press.on = 0; };     // палец убрали — брызги стихают
+  addEventListener('pointerup', lift, { passive: true }); addEventListener('pointercancel', lift, { passive: true });
 
   const st = { T: 0, intro: calm ? 1 : 0, wave: 20, ring: 9, prev: 0, time: 0 };
   const labelPts = [[L, 0.16, W], [L, 0, W], [L, -0.2, W], [L, 0, W], [L, -0.64, W]].map((a) => new T3.Vector3(...a));
@@ -508,10 +548,20 @@ export function createScene(canvas, { logo, calm, onFrame }) {
     let want = 0;
     if (press.on && !calm && e < 0.01 && front > -6) {
       ray.setFromCamera(mouse, camera);
-      if (ray.ray.intersectPlane(plane, hit) && Math.abs(hit.x) < L && Math.abs(hit.z) < W) { want = 1; const f = 1 - Math.exp(-dt * 14); press.x = mix(press.x, hit.x, f); press.z = mix(press.z, hit.z, f); }
+      if (ray.ray.intersectPlane(plane, hit) && hit.x > -L && hit.x < Math.min(L, front - 0.3) && Math.abs(hit.z) < W) {
+        want = 1; const f = 1 - Math.exp(-dt * 14), px = press.x, pz = press.z;
+        if (press.k < 0.05) { press.x = hit.x; press.z = hit.z; } else { press.x = mix(press.x, hit.x, f); press.z = mix(press.z, hit.z, f);
+          press.e = Math.max(press.e, clamp(Math.hypot(press.x - px, press.z - pz) / Math.max(dt, 0.001) / 3)); }
+      }
     }
     press.v += ((want - press.k) * 120 - press.v * 11) * Math.min(dt, 0.033); press.k += press.v * Math.min(dt, 0.033);
     U.uPress.value.set(press.x, press.z, press.k);
+    press.e = Math.max(0, press.e - dt * 1.6);                    // водят быстрее — брызг больше
+    const force = clamp(press.k) * (0.5 + 0.5 * press.e);
+    for (let now = Math.floor(st.time / SLOT), j = 0; press.slot < now && j < SPN; j++) { for (let i = SPN - 1; i > 0; i--) path[i].copy(path[i - 1]); press.slot = j === SPN - 1 ? now : press.slot + 1; }
+    path[0].set(press.x, press.z, force);
+    press.quiet = force > 0.02 ? 0 : press.quiet + dt;
+    spray.visible = press.quiet < LIFE; SP.uTime.value = st.time; SP.uSlot.value = Math.floor(st.time / SLOT);
 
     renderer.render(scene, camera);
     // подписи к слоям
