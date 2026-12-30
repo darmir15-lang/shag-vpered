@@ -430,8 +430,16 @@ export function createScene(canvas, { logo, calm, onFrame }) {
   // подбираем дальность и сдвиг так, чтобы бункер занял нужное место в кадре при любом размере окна
   const fitHero = () => {
     const m = phone() || w / h < 1;
-    const cx = m ? 0.54 : 0.67, cy = m ? 0.545 : 0.70;
-    let wide = m ? 0.66 : 0.40; wide = Math.min(wide, (m ? 0.22 : 0.42) * h / (0.72 * w));
+    const cx = m ? 0.54 : 0.67;
+    let cy = m ? 0.545 : 0.70;
+    const card = m && document.querySelector('.hero-in > div');      // на телефоне тележка должна стоять над карточкой с текстом
+    let wide = m ? 0.59 : 0.40; wide = Math.min(wide, (m ? 0.22 : 0.42) * h / (0.72 * w));
+    const title = card && document.querySelector('.h1wrap h1');
+    if (title && card.offsetHeight < h * 0.7) {                      // бункер помещается между заголовком и карточкой
+      const top = (title.getBoundingClientRect().bottom - canvas.getBoundingClientRect().top) / h, bot = (h - card.offsetHeight) / h;
+      cy = (top + bot) / 2 + 0.01;
+      wide = Math.min(wide, Math.max(0.34, (bot - top + 0.02) * h / (0.75 * w)));
+    }
     hero0.f = 25.6;
     hero0.l.set(HOME + 0.1 - 0.08 * K, LIFT + 0.14 * K, 0);
     const dir = new T3.Vector3(-1.37, 1.06, 1.95).normalize(), pts = [];
@@ -451,6 +459,37 @@ export function createScene(canvas, { logo, calm, onFrame }) {
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); fitHero();
   };
   new ResizeObserver(resize).observe(canvas); resize();
+  if (document.fonts) document.fonts.ready.then(resize);
+
+  // ---------- переход из прелоадера: камера стартует ровно оттуда, откуда нарисована тележка там ----------
+  window.__shagCanEnter = true;
+  const EV = { d0: new T3.Vector3(-0.22, 0.30, 1).normalize(), up0: new T3.Vector3(), d: new T3.Vector3(), l: new T3.Vector3(), q: new T3.Quaternion(), qk: new T3.Quaternion(), slot: new T3.Vector3() };
+  EV.up0.set(0, EV.d0.z, -EV.d0.y).normalize();                    // так ход тележки на экране горизонтален
+  const ease = (x) => x * x * x * (x * (x * 6 - 15) + 10);
+  // поза: направление на камеру, точка взгляда, пикселей на единицу сцены, место точки на экране (доли), угол обзора
+  const between = (a, b, k) => {
+    EV.q.setFromUnitVectors(a.d, b.d); EV.qk.identity().slerp(EV.q, k);
+    return { d: a.d.clone().applyQuaternion(EV.qk), l: a.l.clone().lerp(b.l, k), ps: Math.exp(mix(Math.log(a.ps), Math.log(b.ps), k)),
+      sx: mix(a.sx, b.sx, k), sy: mix(a.sy, b.sy, k), f: mix(a.f, b.f, k), roll: mix(a.roll, b.roll, k) };
+  };
+  const enterShot = (EN) => {
+    const r = canvas.getBoundingClientRect(), tn = (f) => Math.tan(f * Math.PI / 360);
+    const from = { d: EV.d0, l: cart.position.clone(), ps: EN.ppm / K, sx: (EN.x - r.left) / w, sy: (EN.y - r.top) / h, f: 5, roll: 0 };
+    const dist1 = A.p.distanceTo(A.l);
+    const to = { d: A.p.clone().sub(A.l).normalize(), l: A.l.clone(), ps: h / 2 / (tn(A.f) * dist1), sx: 0.5 + A.s.x, sy: 0.5 + A.s.y, f: A.f, roll: 1 };
+    let pose;
+    if (EN.mode === 'b') {                                          // крупный план струи и отъезд
+      const near = { d: new T3.Vector3(-0.92, 0.36, 0.78).normalize(), l: cart.position.clone().add(EV.slot.set(-0.2 * K, 0.11 * K, 0)),
+        ps: to.ps * (w < h ? 1.2 : 1.55), sx: to.sx - (w < h ? 0.04 : 0.09), sy: to.sy + (w < h ? 0.035 : 0.02), f: 26, roll: 1 };          // крупно, но ниже заголовка
+      pose = EN.k < 0.44 ? between(from, near, ease(EN.k / 0.44)) : between(near, to, ease((EN.k - 0.44) / 0.56));
+    } else pose = between(from, to, ease(EN.k));                    // разворот вокруг тележки
+    const dist = h / 2 / (tn(pose.f) * pose.ps);
+    camera.fov = pose.f; camera.near = Math.max(0.1, dist - 40); camera.far = dist + 100; camera.updateProjectionMatrix();
+    camera.position.copy(pose.l).addScaledVector(pose.d, dist);
+    camera.up.copy(EV.up0).lerp(EV.d.set(0, 1, 0), pose.roll).normalize();
+    camera.lookAt(pose.l); camera.up.set(0, 1, 0);
+    camera.setViewOffset(w, h, -(pose.sx - 0.5) * w, -(pose.sy - 0.5) * h, w, h);
+  };
 
   // ---------- курсор продавливает крошку ----------
   const mouse = new T3.Vector2(9, 9), ray = new T3.Raycaster(), plane = new T3.Plane(new T3.Vector3(0, 1, 0), -0.34), hit = new T3.Vector3();
@@ -468,10 +507,13 @@ export function createScene(canvas, { logo, calm, onFrame }) {
 
   function frame(target, dt) {
     if (!w || !h) return;
+    if (window.__preHold && (st.held = (st.held || 0) + 1) > 4) return;   // пока идёт прелоадер, выезд тележки ждёт
     st.time += dt;
+    const EN = window.__shagEnter, entering = !!EN && EN.k < 1;          // тележка переходит из прелоадера
     st.T = calm ? target : mix(st.T, target, 1 - Math.exp(-dt * 6));
     if (Math.abs(st.T - target) > 1.6) st.T = target - Math.sign(target - st.T) * 1.6;
     st.intro = Math.min(1, st.intro + dt / 3.4);
+    if (entering && EN.k <= 0) st.intro = 0.6;
     const t = st.T, heroF = HOME;
     const idle = calm ? 0 : Math.sin(st.time * 0.5) * 0.12;
     const hero = mix(-4.15, heroF, 1 - Math.pow(1 - st.intro, 3)) + idle * ss(0.9, 1, st.intro);
@@ -534,7 +576,7 @@ export function createScene(canvas, { logo, calm, onFrame }) {
     if (b >= 1 && b <= 6 && Math.abs(z) < (b === 1 ? 0.5 : 0.2)) { const r = b === 1 ? 0.5 : 0.2; i = b - 1; k = ss(-r, b === 1 ? 0.05 : r, z); }
     else i = clamp(Math.floor(t), 0, 6);
     shot(i, A); if (k > 0) { shot(i + 1, B); A.p.lerp(B.p, k); A.l.lerp(B.l, k); A.s.lerp(B.s, k); A.f = mix(A.f, B.f, k); }
-    if (camera.fov !== A.f) { camera.fov = A.f; camera.updateProjectionMatrix(); }
+    if (camera.fov !== A.f || camera.far !== 120) { camera.fov = A.f; camera.near = 0.1; camera.far = 120; camera.updateProjectionMatrix(); }
     if (!calm) {
       sway.lerp(mouse.x > 2 ? v.set(0, 0, 0) : mouse, 1 - Math.exp(-dt * 3));
       const off = v.subVectors(A.p, A.l), an = Math.sin(st.time * 0.22) * 0.02 - sway.x * 0.05 + (t > 4 && t < 5 ? (t - 4.5) * 0.5 : 0) + (t > 5 && t < 5.9 ? (t - 5.4) * 0.35 : 0);
@@ -542,6 +584,7 @@ export function createScene(canvas, { logo, calm, onFrame }) {
     }
     camera.position.copy(A.p); camera.lookAt(A.l);
     camera.setViewOffset(w, h, -A.s.x * w, -A.s.y * h, w, h);
+    if (entering) enterShot(EN);
     camera.updateMatrixWorld();
 
     // нажатие
